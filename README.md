@@ -1,4 +1,4 @@
-# DevForge AI — offline coding assistant for Android
+# DevForge AI 1.1 — offline coding assistant for Android
 
 A private AI pair-programmer that runs **100% on your phone** (llama.cpp, CPU, no internet needed to chat).
 Modes for **Android/Kotlin, PHP, ASP.NET/C#, React/TypeScript, Node.js, SQL, DevOps**.
@@ -13,6 +13,19 @@ Dark "IDE" UI, syntax-highlighted code blocks with Copy, streaming replies, chat
 4. Install on your phone (allow "install unknown apps").
 
 If the build fails, open the failed step and send me the last ~40 lines of the log.
+
+## What is new in 1.1
+- **CI fixed**: the workflow no longer uses `android-actions/setup-android` (it requested the obsolete `tools` package).
+  It uses the Android SDK already installed on GitHub runners.
+- **Crash fixes**: native-engine start-up errors are now caught and shown instead of killing the app, the Compose
+  libraries were updated to a matching version set, and a crash report dialog appears after any crash.
+  If the app dies while loading a model (usually out of memory), the next start skips auto-load and lowers memory use by itself.
+- **Big models on small phones**: memory profiles (Auto / Quality / Balanced / Low memory / Extreme) control context size,
+  8-bit attention cache, batch size and weight memory-mapping. Compressed 7B models (Q3_K_M, IQ2_M) are in the catalog.
+  Honest limit: a model larger than free RAM streams from storage, so it works but gets slower.
+- **Project builder**: tap *🛠 Build project → ZIP*, describe the app, pick a stack (Android, PHP, ASP.NET, React,
+  Node.js, plain website). The AI plans the files, writes them one by one, and packs them with ready-made build files and a
+  README into a ZIP you can save to Downloads or share. For Android projects the ZIP includes a GitHub workflow that builds the APK.
 
 ## First run
 1. Menu → **Models** → download *Qwen2.5-Coder 3B abliterated* (1.9 GB) — or import any `.gguf` you already have.

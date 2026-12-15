@@ -1,6 +1,7 @@
 package com.devforge.ai.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.devforge.ai.ChatViewModel
 import com.devforge.ai.UiState
+import com.devforge.ai.data.MemoryProfile
 import com.devforge.ai.data.Screen
+import com.devforge.ai.data.formatBytes
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -49,6 +52,46 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState) {
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            SectionTitle("Memory & speed")
+            Card {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "This phone: ${formatBytes(ui.ramTotal)} RAM · ${formatBytes(ui.ramFree)} free",
+                        color = Dev.Text, fontSize = 13.sp, fontFamily = FontFamily.Monospace
+                    )
+                    Text("Memory profile", color = Dev.Text, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MemoryProfile.entries.forEach { p ->
+                            Pill(p.label, s.profile == p.id) { vm.updateSettings(s.copy(profile = p.id)) }
+                        }
+                    }
+                    Text(MemoryProfile.from(s.profile).blurb, color = Dev.Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    ui.activeProfile?.let {
+                        Text(
+                            "Loaded model uses: ${it.label} · context ${it.ctx} tokens",
+                            color = Dev.Accent, fontSize = 12.sp, fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Text("CPU threads", color = Dev.Text, fontSize = 13.sp)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "Auto", 2 to "2", 3 to "3", 4 to "4", 6 to "6").forEach { (n, label) ->
+                            Pill(label, s.threads == n) { vm.updateSettings(s.copy(threads = n)) }
+                        }
+                    }
+                    Text(
+                        "Changes apply the next time a model is loaded. Fewer threads = cooler phone, more = faster.",
+                        color = Dev.Muted, fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    if (ui.loadedModel != null) {
+                        OutlinedButton(
+                            onClick = { vm.reloadModel(); vm.navigate(Screen.CHAT) },
+                            enabled = !ui.generating && !ui.loadingModel,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Reload model to apply") }
+                    }
+                }
+            }
+
             SectionTitle("Generation")
             Card {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -115,9 +158,9 @@ fun SettingsScreen(vm: ChatViewModel, ui: UiState) {
             SectionTitle("About")
             Card {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("DevForge AI 1.0.0", color = Dev.Text, fontSize = 14.sp)
+                    Text("DevForge AI 1.1.0", color = Dev.Text, fontSize = 14.sp)
                     Text(
-                        "Engine: llama.cpp b13264 · context 8192 tokens · CPU inference",
+                        "Engine: llama.cpp b13264 · CPU inference · memory profiles 1K–8K context",
                         color = Dev.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace
                     )
                     Text(

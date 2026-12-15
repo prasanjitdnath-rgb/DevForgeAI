@@ -46,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalDrawerSheet
@@ -85,6 +86,8 @@ import com.devforge.ai.data.Screen
 import com.devforge.ai.data.StackMode
 import kotlinx.coroutines.launch
 
+private val ZIP_MARKER = Regex("""\[\[zip:([^\]]+)]]""")
+
 private val QUICK_ACTIONS = listOf(
     "Explain" to "Explain this code step by step:\n\n",
     "Debug" to "Find and fix the bug in this code:\n\n",
@@ -103,6 +106,8 @@ fun ChatScreen(vm: ChatViewModel, ui: UiState) {
 
     val view = LocalView.current
     SideEffect { view.keepScreenOn = busy }
+    val context = LocalContext.current
+    var showProject by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
@@ -136,6 +141,7 @@ fun ChatScreen(vm: ChatViewModel, ui: UiState) {
             )
             ModeRow(selected = conv.mode, enabled = !ui.generating, onSelect = { vm.setMode(it) })
             ui.error?.let { ErrorBanner(it) { vm.dismissError() } }
+            ui.notice?.let { NoticeBanner(it) { vm.dismissNotice() } }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (conv.messages.isEmpty()) {
@@ -145,7 +151,11 @@ fun ChatScreen(vm: ChatViewModel, ui: UiState) {
                         onPick = { input = it }
                     )
                 } else {
-                    MessageList(ui = ui)
+                    MessageList(
+                        ui = ui,
+                        onSaveZip = { vm.saveZipToDownloads(it) },
+                        onShareZip = { shareZip(context, vm.projectFile(it)) }
+                    )
                 }
             }
 
@@ -159,9 +169,21 @@ fun ChatScreen(vm: ChatViewModel, ui: UiState) {
                     vm.send(input)
                     input = ""
                 },
-                onStop = { vm.stop() }
+                onStop = { vm.stop() },
+                onBuildProject = { showProject = true }
             )
         }
+    }
+
+    if (showProject) {
+        ProjectDialog(
+            modelReady = ui.modelReady,
+            onDismiss = { showProject = false },
+            onStart = { description, stack ->
+                showProject = false
+                vm.buildProject(description, stack)
+            }
+        )
     }
 }
 
@@ -245,10 +267,25 @@ private fun ErrorBanner(message: String, onClose: () -> Unit) {
     }
 }
 
+@Composable
+private fun NoticeBanner(message: String, onClose: () -> Unit) {
+    Surface(
+        color = Color(0xFF12301F),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Dev.Accent),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(message, color = Dev.Accent, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Dismiss", tint = Dev.Accent) }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ messages
 
 @Composable
-private fun MessageList(ui: UiState) {
+private fun MessageList(ui: UiState, onSaveZip: (String) -> Unit, onShareZip: (String) -> Unit) {
     val messages = ui.current.messages
     val reversed = remember(messages) { messages.asReversed() }
     val lastId = messages.lastOrNull()?.id
@@ -259,14 +296,23 @@ private fun MessageList(ui: UiState) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         items(reversed, key = { it.id }) { m ->
-            MessageItem(m, streaming = ui.generating && m.id == lastId, speed = if (m.id == lastId) ui.speed else null)
+            MessageItem(
+                m, streaming = ui.generating && m.id == lastId,
+                speed = if (m.id == lastId) ui.speed else null,
+                onSaveZip = onSaveZip, onShareZip = onShareZip
+            )
         }
     }
 }
 
 @Composable
-private fun MessageItem(m: ChatMessage, streaming: Boolean, speed: String?) {
+private fun MessageItem(
+    m: ChatMessage, streaming: Boolean, speed: String?,
+    onSaveZip: (String) -> Unit, onShareZip: (String) -> Unit
+) {
     val context = LocalContext.current
+    val zipName = remember(m.content) { ZIP_MARKER.find(m.content)?.groupValues?.get(1) }
+    val shown = remember(m.content) { ZIP_MARKER.replace(m.content, "").trimEnd() }
     if (m.role == Role.USER) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Surface(
@@ -294,17 +340,27 @@ private fun MessageItem(m: ChatMessage, streaming: Boolean, speed: String?) {
                 Thinking()
             } else {
                 SelectionContainer {
-                    MarkdownContent(if (streaming) m.content + " ▍" else m.content)
+                    MarkdownContent(if (streaming) shown + " ▍" else shown)
+                }
+            }
+            if (zipName != null && !streaming) {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onSaveZip(zipName) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Dev.Accent, contentColor = Dev.Bg)
+                    ) { Text("Save ZIP to Downloads") }
+                    OutlinedButton(onClick = { onShareZip(zipName) }) { Text("Share ZIP") }
                 }
             }
             if (!streaming && m.content.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
-                        onClick = { copyToClipboard(context, m.content) },
+                        onClick = { copyToClipboard(context, shown) },
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) { Text("Copy", color = Dev.Muted, fontSize = 12.sp) }
                     TextButton(
-                        onClick = { shareText(context, m.content) },
+                        onClick = { shareText(context, shown) },
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) { Text("Share", color = Dev.Muted, fontSize = 12.sp) }
                     if (speed != null) {
@@ -375,10 +431,21 @@ private fun InputBar(
     loading: Boolean,
     onQuick: (String) -> Unit,
     onSend: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onBuildProject: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().background(Dev.Bg).padding(horizontal = 10.dp, vertical = 6.dp)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+            item {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Dev.AccentDim)
+                        .border(1.dp, Dev.Accent, RoundedCornerShape(8.dp))
+                        .clickable(enabled = !generating, onClick = onBuildProject)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) { Text("🛠 Build project → ZIP", color = Dev.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+            }
             items(QUICK_ACTIONS) { (label, prefix) ->
                 Box(
                     Modifier

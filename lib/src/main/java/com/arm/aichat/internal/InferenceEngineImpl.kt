@@ -104,6 +104,9 @@ internal class InferenceEngineImpl private constructor(
     private external fun generateNextToken(): String?
 
     @FastNative
+    private external fun nativeConfigure(ctx: Int, batch: Int, threads: Int, kvQ8: Boolean, lowMem: Boolean)
+
+    @FastNative
     private external fun nativeSetSampling(temp: Float, topP: Float, topK: Int)
 
     @FastNative
@@ -143,11 +146,30 @@ internal class InferenceEngineImpl private constructor(
                 _state.value = InferenceEngine.State.Initialized
                 Log.i(TAG, "Native library loaded! System info: \n${systemInfo()}")
 
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // UnsatisfiedLinkError & friends are Errors, not Exceptions: never let them kill the app.
                 Log.e(TAG, "Failed to load native library", e)
-                throw e
+                _state.value = InferenceEngine.State.Error(
+                    if (e is Exception) e else RuntimeException(e.toString(), e)
+                )
             }
         }
+    }
+
+    @Volatile private var cfgCtx = 4096
+    @Volatile private var cfgBatch = 256
+    @Volatile private var cfgThreads = 0
+    @Volatile private var cfgKvQ8 = false
+    @Volatile private var cfgLowMem = false
+
+    override fun setRuntimeConfig(
+        contextSize: Int, batchSize: Int, threads: Int, quantizeKv: Boolean, lowMemory: Boolean
+    ) {
+        cfgCtx = contextSize
+        cfgBatch = batchSize
+        cfgThreads = threads
+        cfgKvQ8 = quantizeKv
+        cfgLowMem = lowMemory
     }
 
     /**
@@ -170,6 +192,7 @@ internal class InferenceEngineImpl private constructor(
                 Log.i(TAG, "Loading model... \n$pathToModel")
                 _readyForSystemPrompt = false
                 _state.value = InferenceEngine.State.LoadingModel
+                nativeConfigure(cfgCtx, cfgBatch, cfgThreads, cfgKvQ8, cfgLowMem)
                 load(pathToModel).let {
                     // TODO-han.yin: find a better way to pass other error codes
                     if (it != 0) throw UnsupportedArchitectureException()
@@ -237,7 +260,10 @@ internal class InferenceEngineImpl private constructor(
             processUserPrompt(message, predictLength).let { result ->
                 if (result != 0) {
                     Log.e(TAG, "Failed to process user prompt: $result")
-                    return@flow
+                    throw PromptRejectedException(
+                        "This message is too long for the current memory profile. " +
+                            "Shorten it, or choose a larger memory profile in Settings."
+                    )
                 }
             }
 
@@ -254,6 +280,10 @@ internal class InferenceEngineImpl private constructor(
                 Log.i(TAG, "Assistant generation complete. Awaiting user prompt...")
             }
             _state.value = InferenceEngine.State.ModelReady
+        } catch (e: PromptRejectedException) {
+            // not a fatal engine error: the model stays loaded and ready
+            _state.value = InferenceEngine.State.ModelReady
+            throw e
         } catch (e: CancellationException) {
             Log.i(TAG, "Assistant generation's flow collection cancelled.")
             _state.value = InferenceEngine.State.ModelReady
@@ -352,3 +382,6 @@ internal class InferenceEngineImpl private constructor(
         llamaScope.cancel()
     }
 }
+
+/** Thrown when the native layer refuses a prompt (for example because it does not fit the context). */
+internal class PromptRejectedException(message: String) : Exception(message)

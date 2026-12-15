@@ -33,6 +33,13 @@ constexpr int   OVERFLOW_HEADROOM       = 4;
 constexpr int   BATCH_SIZE              = 512;
 constexpr float DEFAULT_SAMPLER_TEMP    = 0.3f;
 
+// Runtime configuration (set from Kotlin before loading a model)
+static int  g_ctx_size   = DEFAULT_CONTEXT_SIZE;
+static int  g_batch_size = BATCH_SIZE;
+static int  g_threads    = 0;      // 0 = automatic
+static bool g_kv_q8      = false;  // quantise the KV cache to 8-bit (halves its memory)
+static bool g_low_mem    = false;  // keep weights memory-mapped (no repacking copy in RAM)
+
 static llama_model                      * g_model;
 static llama_context                    * g_context;
 static common_batch                       g_batch;
@@ -60,6 +67,11 @@ extern "C"
 JNIEXPORT jint JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_load(JNIEnv *env, jobject, jstring jmodel_path) {
     llama_model_params model_params = llama_model_default_params();
+    model_params.load_mode = LLAMA_LOAD_MODE_MMAP;  // map the file instead of copying it into RAM
+    if (g_low_mem) {
+        // Do not create a repacked in-RAM copy of the weights: keep them mmap'd (much lower RAM use)
+        model_params.use_extra_bufts = false;
+    }
 
     const auto *model_path = env->GetStringUTFChars(jmodel_path, 0);
     LOGd("%s: Loading model from: \n%s\n", __func__, model_path);
@@ -73,17 +85,21 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_load(JNIEnv *env, jobject, jstr
     return 0;
 }
 
-static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT_CONTEXT_SIZE) {
+static llama_context *init_context(llama_model *model, const int n_ctx = g_ctx_size) {
     if (!model) {
         LOGe("%s: model cannot be null", __func__);
         return nullptr;
     }
 
     // Multi-threading setup
-    const int n_threads = std::max(N_THREADS_MIN, std::min(N_THREADS_MAX,
+    int n_threads = g_threads;
+    if (n_threads <= 0) {
+        n_threads = std::max(N_THREADS_MIN, std::min(N_THREADS_MAX,
                                                      (int) sysconf(_SC_NPROCESSORS_ONLN) -
                                                      N_THREADS_HEADROOM));
-    LOGi("%s: Using %d threads", __func__, n_threads);
+    }
+    LOGi("%s: Using %d threads, ctx=%d, batch=%d, kv_q8=%d, low_mem=%d", __func__, n_threads,
+         n_ctx, g_batch_size, (int) g_kv_q8, (int) g_low_mem);
 
     // Context parameters setup
     llama_context_params ctx_params = llama_context_default_params();
@@ -93,11 +109,27 @@ static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT
              __func__, trained_context_size, n_ctx);
     }
     ctx_params.n_ctx = n_ctx;
-    ctx_params.n_batch = BATCH_SIZE;
-    ctx_params.n_ubatch = BATCH_SIZE;
+    ctx_params.n_batch = g_batch_size;
+    ctx_params.n_ubatch = g_batch_size;
     ctx_params.n_threads = n_threads;
     ctx_params.n_threads_batch = n_threads;
-    auto *context = llama_init_from_model(g_model, ctx_params);
+
+    llama_context *context = nullptr;
+    if (g_kv_q8) {
+        ctx_params.type_k = GGML_TYPE_Q8_0;
+        ctx_params.type_v = GGML_TYPE_Q8_0;
+        ctx_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;  // required for a quantised V cache
+        context = llama_init_from_model(g_model, ctx_params);
+        if (context == nullptr) {
+            LOGw("%s: quantised KV cache failed, falling back to f16", __func__);
+            ctx_params.type_k = GGML_TYPE_F16;
+            ctx_params.type_v = GGML_TYPE_F16;
+            ctx_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+        }
+    }
+    if (context == nullptr) {
+        context = llama_init_from_model(g_model, ctx_params);
+    }
     if (context == nullptr) {
         LOGe("%s: llama_init_from_model() returned null)", __func__);
     }
@@ -321,13 +353,13 @@ static int decode_tokens_in_batches(
         const bool compute_last_logit = false) {
     // Process tokens in batches using the global batch
     LOGd("%s: Decode %d tokens starting at position %d", __func__, (int) tokens.size(), start_pos);
-    for (int i = 0; i < (int) tokens.size(); i += BATCH_SIZE) {
-        const int cur_batch_size = std::min((int) tokens.size() - i, BATCH_SIZE);
+    for (int i = 0; i < (int) tokens.size(); i += g_batch_size) {
+        const int cur_batch_size = std::min((int) tokens.size() - i, g_batch_size);
         batch.clear();
         LOGv("%s: Preparing a batch size of %d starting at: %d", __func__, cur_batch_size, i);
 
         // Shift context if current batch cannot fit into the context
-        if (start_pos + i + cur_batch_size >= DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM) {
+        if (start_pos + i + cur_batch_size >= g_ctx_size - OVERFLOW_HEADROOM) {
             LOGw("%s: Current batch won't fit into context! Shifting...", __func__);
             shift_context();
         }
@@ -381,7 +413,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
     }
 
     // Handle context overflow
-    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;
+    const int max_batch_size = g_ctx_size - OVERFLOW_HEADROOM;
     if ((int) system_tokens.size() > max_batch_size) {
         LOGe("%s: System prompt too long for context! %d tokens, max: %d",
              __func__, (int) system_tokens.size(), max_batch_size);
@@ -430,7 +462,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
 
     // Ensure user prompt doesn't exceed the context size by truncating if necessary.
     const int user_prompt_size = (int) user_tokens.size();
-    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;
+    const int max_batch_size = g_ctx_size - OVERFLOW_HEADROOM;
     if (user_prompt_size > max_batch_size) {
         const int skipped_tokens = user_prompt_size - max_batch_size;
         user_tokens.resize(max_batch_size);
@@ -490,7 +522,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_generateNextToken(
         jobject /*unused*/
 ) {
     // Infinite text generation via context shifting
-    if (current_position >= DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM) {
+    if (current_position >= g_ctx_size - OVERFLOW_HEADROOM) {
         LOGw("%s: Context full! Shifting...", __func__);
         shift_context();
     }
@@ -639,7 +671,7 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_nativeRestoreHistory(
     }
 
     auto tokens = common_tokenize(g_context, text, has_chat_template, has_chat_template);
-    const int budget = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM - 512;
+    const int budget = g_ctx_size - OVERFLOW_HEADROOM - 512;
     if ((int) tokens.size() > budget) {
         LOGw("%s: history too long (%d > %d tokens)", __func__, (int) tokens.size(), budget);
         reset_long_term_states();
@@ -653,4 +685,18 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_nativeRestoreHistory(
     system_prompt_position = system_len;
     current_position = (llama_pos) tokens.size();
     return 0;
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_nativeConfigure(
+        JNIEnv * /*env*/, jobject /*unused*/,
+        jint ctx_size, jint batch_size, jint threads, jboolean kv_q8, jboolean low_mem) {
+    g_ctx_size   = std::max(512, (int) ctx_size);
+    g_batch_size = std::max(32, std::min((int) batch_size, g_ctx_size));
+    g_threads    = std::max(0, (int) threads);
+    g_kv_q8      = kv_q8 != 0;
+    g_low_mem    = low_mem != 0;
+    LOGi("configure: ctx=%d batch=%d threads=%d kv_q8=%d low_mem=%d",
+         g_ctx_size, g_batch_size, g_threads, (int) g_kv_q8, (int) g_low_mem);
 }

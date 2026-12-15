@@ -1,8 +1,12 @@
 package com.devforge.ai.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.devforge.ai.project.ProjectLogic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -201,7 +205,9 @@ class SettingsStore(context: Context) {
         topK = sp.getInt("top_k", 40),
         maxTokens = sp.getInt("max_tokens", 2048),
         customPrompt = sp.getString("custom_prompt", "") ?: "",
-        autoLoadLastModel = sp.getBoolean("auto_load", true)
+        autoLoadLastModel = sp.getBoolean("auto_load", true),
+        profile = sp.getString("profile", "auto") ?: "auto",
+        threads = sp.getInt("threads", 0)
     )
 
     fun save(s: Settings) {
@@ -209,6 +215,7 @@ class SettingsStore(context: Context) {
             .putFloat("temp", s.temperature).putFloat("top_p", s.topP)
             .putInt("top_k", s.topK).putInt("max_tokens", s.maxTokens)
             .putString("custom_prompt", s.customPrompt).putBoolean("auto_load", s.autoLoadLastModel)
+            .putString("profile", s.profile).putInt("threads", s.threads)
             .apply()
     }
 
@@ -216,7 +223,53 @@ class SettingsStore(context: Context) {
         get() = sp.getString("last_model", null)
         set(v) { sp.edit().putString("last_model", v).apply() }
 
+    /** Set (synchronously) right before a native model load and cleared after it: detects crashes during loading. */
+    var loadingMarker: String?
+        get() = sp.getString("loading_marker", null)
+        set(v) { sp.edit().putString("loading_marker", v).commit() }
+
+    /** Number of times loading a model killed the app (lowers memory use automatically). */
+    var loadCrashes: Int
+        get() = sp.getInt("load_crashes", 0)
+        set(v) { sp.edit().putInt("load_crashes", v).commit() }
+
     var lastMode: String
         get() = sp.getString("last_mode", "general") ?: "general"
         set(v) { sp.edit().putString("last_mode", v).apply() }
+}
+
+/** Generated project ZIP files. */
+class ProjectStore(private val context: Context) {
+    private val dir = File(context.filesDir, "projects").apply { mkdirs() }
+
+    fun file(name: String): File = File(dir, File(name).name)
+
+    suspend fun saveZip(root: String, files: Map<String, String>): File = withContext(Dispatchers.IO) {
+        val f = File(dir, "$root-${System.currentTimeMillis() / 1000}.zip")
+        FileOutputStream(f).use { ProjectLogic.writeZip(root, files, it) }
+        f
+    }
+
+    /** Copies the ZIP into the public Downloads folder (no storage permission needed on Android 10+). */
+    fun exportToDownloads(zip: File): Boolean {
+        if (!zip.exists()) return false
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, zip.name)
+            put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+        return try {
+            resolver.openOutputStream(uri)?.use { out -> FileInputStream(zip).use { it.copyTo(out) } }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            false
+        }
+    }
 }

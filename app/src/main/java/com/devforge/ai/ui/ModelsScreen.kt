@@ -4,6 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.devforge.ai.ChatViewModel
 import com.devforge.ai.UiState
 import com.devforge.ai.data.Catalog
+import com.devforge.ai.data.MemoryLogic
 import com.devforge.ai.data.ModelEntry
 import com.devforge.ai.data.Screen
 import com.devforge.ai.data.Transfer
@@ -67,6 +72,33 @@ fun SectionTitle(text: String) {
         text.uppercase(), color = Dev.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(top = 8.dp)
     )
+}
+
+@Composable
+fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(if (selected) Dev.AccentDim else Dev.Panel)
+            .border(1.dp, if (selected) Dev.Accent else Dev.Border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            color = if (selected) Dev.Accent else Dev.Muted,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+fun fitColor(level: Int): androidx.compose.ui.graphics.Color = when (level) {
+    0 -> Dev.Accent
+    1, 2 -> Dev.Warn
+    else -> Dev.Danger
 }
 
 @Composable
@@ -101,6 +133,26 @@ fun ModelsScreen(vm: ChatViewModel, ui: UiState) {
                     )
                 }
             }
+            item {
+                Card {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            "This phone: ${formatBytes(ui.ramTotal)} RAM · ${formatBytes(ui.ramFree)} free",
+                            color = Dev.Text, fontSize = 13.sp, fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            ui.activeProfile?.let { "Active memory profile: ${it.label} (context ${it.ctx} tokens)" }
+                                ?: "Memory profile: ${com.devforge.ai.data.MemoryProfile.from(ui.settings.profile).label} — chosen when you load a model",
+                            color = Dev.Muted, fontSize = 12.sp
+                        )
+                        Text(
+                            "Bigger models than your RAM can still run: pick a compressed (Q3 / IQ2) model and the Low memory or Extreme profile in Settings. It gets slower, not impossible.",
+                            color = Dev.Muted, fontSize = 12.sp, lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
             if (ui.loadingModel) {
                 item {
                     Card {
@@ -125,7 +177,11 @@ fun ModelsScreen(vm: ChatViewModel, ui: UiState) {
                 Card {
                     Column(Modifier.padding(14.dp)) {
                         Text(m.name, color = Dev.Text, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
-                        Text(formatBytes(m.sizeBytes), color = Dev.Muted, fontSize = 12.sp)
+                        val fit = MemoryLogic.fit(m.sizeBytes, ui.ramTotal)
+                        Row {
+                            Text(formatBytes(m.sizeBytes) + " · ", color = Dev.Muted, fontSize = 12.sp)
+                            Text(fit.label, color = fitColor(fit.level), fontSize = 12.sp)
+                        }
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (loaded) {
@@ -189,7 +245,11 @@ fun ModelsScreen(vm: ChatViewModel, ui: UiState) {
                         Text(c.note, color = Dev.Muted, fontSize = 13.sp, lineHeight = 19.sp)
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(c.sizeLabel, color = Dev.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            val fit = MemoryLogic.fit(c.approxBytes, ui.ramTotal)
+                            Column {
+                                Text(c.sizeLabel, color = Dev.Muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                                Text(fit.label, color = fitColor(fit.level), fontSize = 12.sp)
+                            }
                             Spacer(Modifier.weight(1f))
                             if (have) {
                                 Text("Installed ✓", color = Dev.Accent, fontSize = 13.sp)

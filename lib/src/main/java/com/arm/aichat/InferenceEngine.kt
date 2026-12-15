@@ -31,6 +31,15 @@ interface InferenceEngine {
     fun sendUserPrompt(message: String, predictLength: Int = DEFAULT_PREDICT_LENGTH): Flow<String>
 
     /**
+     * Memory / speed settings used the NEXT time a model is loaded.
+     * @param quantizeKv store the attention cache in 8-bit (about half the memory)
+     * @param lowMemory keep the weights memory-mapped instead of copying them into RAM
+     */
+    fun setRuntimeConfig(
+        contextSize: Int, batchSize: Int, threads: Int, quantizeKv: Boolean, lowMemory: Boolean
+    )
+
+    /**
      * Updates sampling parameters (applies to the next generated reply).
      */
     suspend fun configureSampling(temperature: Float, topP: Float, topK: Int)

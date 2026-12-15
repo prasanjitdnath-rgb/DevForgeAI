@@ -25,7 +25,8 @@ data class CatalogModel(
     val note: String,
     val fileName: String,
     val url: String,
-    val sizeLabel: String
+    val sizeLabel: String,
+    val approxBytes: Long
 )
 
 data class Settings(
@@ -34,7 +35,9 @@ data class Settings(
     val topK: Int = 40,
     val maxTokens: Int = 2048,
     val customPrompt: String = "",
-    val autoLoadLastModel: Boolean = true
+    val autoLoadLastModel: Boolean = true,
+    val profile: String = "auto",
+    val threads: Int = 0
 )
 
 data class Transfer(val label: String, val done: Long, val total: Long)
@@ -142,20 +145,40 @@ object Prompts {
 }
 
 object Catalog {
+    private const val Q7 = "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF/resolve/main/"
+
     val models = listOf(
         CatalogModel(
             title = "Qwen2.5-Coder 3B — abliterated (Q4_K_M)",
             note = "Fast uncensored coding model. Good for phones with 6 GB+ RAM.",
             fileName = "Qwen2.5-Coder-3B-Instruct-abliterated.Q4_K_M.gguf",
             url = "https://huggingface.co/mradermacher/Qwen2.5-Coder-3B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-Coder-3B-Instruct-abliterated.Q4_K_M.gguf",
-            sizeLabel = "1.9 GB"
+            sizeLabel = "1.9 GB",
+            approxBytes = 2_072_000_000L
         ),
         CatalogModel(
             title = "Qwen2.5-Coder 7B — abliterated (Q4_K_M)",
-            note = "Much smarter code, slower. Needs a phone with 12 GB+ RAM.",
+            note = "Much smarter code, slower. Best on phones with 12 GB+ RAM.",
             fileName = "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf",
-            url = "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf",
-            sizeLabel = "4.7 GB"
+            url = Q7 + "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf",
+            sizeLabel = "4.7 GB",
+            approxBytes = 5_025_000_000L
+        ),
+        CatalogModel(
+            title = "Qwen2.5-Coder 7B — compressed (Q3_K_M)",
+            note = "Big 7B model squeezed to 3.8 GB. For 6–8 GB phones. Slightly lower quality.",
+            fileName = "Qwen2.5-Coder-7B-Instruct-abliterated-Q3_K_M.gguf",
+            url = Q7 + "Qwen2.5-Coder-7B-Instruct-abliterated-Q3_K_M.gguf",
+            sizeLabel = "3.8 GB",
+            approxBytes = 4_091_000_000L
+        ),
+        CatalogModel(
+            title = "Qwen2.5-Coder 7B — ultra-compressed (IQ2_M)",
+            note = "7B in 2.8 GB so it can run on 4–6 GB phones. Slower, lower quality, best for short tasks.",
+            fileName = "Qwen2.5-Coder-7B-Instruct-abliterated-IQ2_M.gguf",
+            url = Q7 + "Qwen2.5-Coder-7B-Instruct-abliterated-IQ2_M.gguf",
+            sizeLabel = "2.8 GB",
+            approxBytes = 2_985_000_000L
         )
     )
 }
