@@ -1,3 +1,42 @@
-# DevForgeAI
+# DevForge AI — offline coding assistant for Android
 
-Initial repository setup for Zip2Git.
+A private AI pair-programmer that runs **100% on your phone** (llama.cpp, CPU, no internet needed to chat).
+Modes for **Android/Kotlin, PHP, ASP.NET/C#, React/TypeScript, Node.js, SQL, DevOps**.
+Dark "IDE" UI, syntax-highlighted code blocks with Copy, streaming replies, chat history, model manager.
+
+## Get the APK (GitHub)
+1. Create a **private** GitHub repository and upload everything in this folder
+   (make sure the hidden `.github` folder is included; if not, create
+   `.github/workflows/build-apk.yml` in the GitHub web editor and paste the file from this project).
+2. Open the repo → **Actions** → *Build DevForge AI APK* → **Run workflow** (it also runs on every push).
+3. After ~15–25 min download `DevForgeAI.apk` from **Releases → latest** (or the run's *Artifacts*).
+4. Install on your phone (allow "install unknown apps").
+
+If the build fails, open the failed step and send me the last ~40 lines of the log.
+
+## First run
+1. Menu → **Models** → download *Qwen2.5-Coder 3B abliterated* (1.9 GB) — or import any `.gguf` you already have.
+2. Tap **Load**, pick a stack mode, and ask.
+
+| Phone RAM | Recommended model |
+|---|---|
+| 6–8 GB | 3B, Q4_K_M |
+| 12 GB+ | 7B, Q4_K_M |
+
+## "Uncensored"
+The app has **no content filter and no hidden prompt**. Behaviour comes entirely from the model you load.
+Use an *abliterated / uncensored* GGUF (the two in the catalog are). Note: Qwen2.5-Coder 3B is under the
+Qwen research licence; check each model's licence before commercial use.
+
+## Tuning
+Settings → temperature (0.1–0.3 is best for code), top-p, top-k, max reply length, custom instructions.
+Context is 8192 tokens; chat history is trimmed automatically.
+
+## Project layout
+- `app/` — Jetpack Compose UI + ViewModel (`com.devforge.ai`)
+- `lib/` — llama.cpp engine (JNI). Pinned release `b13264` is downloaded automatically at build time.
+  Extra native functions added: `restoreHistory` (resume old chats) and `setSampling`.
+- `keystore/devforge.jks` — fixed signing key so new builds install **over** old ones and keep your models.
+  Keep the repo **private**; generate your own key before publishing anywhere.
+
+Build locally: Android Studio (JDK 17+), NDK `29.0.13113456`, CMake `3.31.6`, then `./gradlew :app:assembleRelease`.

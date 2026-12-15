@@ -1,0 +1,12 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+# llama.cpp is downloaded automatically at build time (pinned release)
+/llama.cpp/
+# NOTE: keystore/devforge.jks is intentionally committed so every build
+# is signed with the same key (updates install over the old version).
